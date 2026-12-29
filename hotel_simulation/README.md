@@ -1,4 +1,4 @@
-# Azzurro Hotels — Hotel Day Runner
+# Azzurro Hotels — Hotel Day Runner (V8)
 
 An autonomous hotel management simulation that runs a hotel for a full day
 by polling the Azzurro Hotels interview API and making real-time decisions:
@@ -30,12 +30,25 @@ events and takes action:
 ## Tech stack
 
 - **Python 3** — standard library only (`urllib`, `json`, `re`)
-- No external dependencies — runs on any machine with Python 3
+- **No external dependencies** — no `pip install` required
+- Custom HTTP client with explicit connection diagnostics
 
 ## How to run
 
 ```
-python3 hotel_runner.py
+python hotel_runner.py
+```
+
+Set the API key as an environment variable first:
+
+**Windows:**
+```
+set HOTEL_API_KEY=your_api_key_here
+```
+
+**macOS/Linux:**
+```
+export HOTEL_API_KEY=your_api_key_here
 ```
 
 Make sure a hotel day is running on the Azzurro Hotels interview page

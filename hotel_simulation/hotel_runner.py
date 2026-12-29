@@ -1,74 +1,155 @@
 #!/usr/bin/env python3
 """
-AZZURRO HOTELS — Hotel Day Runner
-=================================
-Autonomously runs a simulated hotel for one day by polling the hotel API
-and making decisions: room assignment, cleaning, repairs, guest messages,
-and handling the mid-day notice.
+AZZURRO HOTELS — HotelRunner V8
+Autonomous hotel-day runner for the Azzurro Hotels interview simulation.
 
-Run:  python3 hotel_runner.py
-The program polls the API every 1 second and takes action on each event.
+Usage (Windows PowerShell):
+        $env:HOTEL_API_KEY="YOUR_KEY"
+    py hotel_runner.py
+
+Usage (macOS/Linux):
+        export HOTEL_API_KEY="YOUR_KEY"
+    python3 hotel_runner.py
+
+Start the practice/final day in the assessment page first, then start this program.
+The API key is read from the environment and is never written to disk.
 """
 
-import json
-import time
-import sys
+from __future__ import annotations
+
+import os
 import re
-import urllib.request
+import sys
+import time
+import json
+import logging
+from collections import deque
+from datetime import datetime
+from typing import Any, Optional
+
 import urllib.error
+import urllib.request
+from getpass import getpass
 
 BASE = "https://ai-interview.azzurrohotels.com/api/hotel/v1"
-KEY = "hotel_QZK1NHSsPgEWjMA9CawmPOGM"
+API_KEY = os.getenv("HOTEL_API_KEY", "").strip()
+POLL_SECONDS = 1.0
+ROOM_REFRESH_SECONDS = 3.0
+BOOKING_REFRESH_SECONDS = 20.0
+REQUEST_TIMEOUT = 8
+MAX_RETRIES = 2
 
-# ---------------------------------------------------------------------
-# API helpers
-# ---------------------------------------------------------------------
-def api_get(path, params=None):
-    url = BASE + path
-    if params:
-        url += "?" + "&".join(f"{k}={v}" for k, v in params.items())
-    req = urllib.request.Request(url, method="GET")
-    req.add_header("Authorization", f"Bearer {KEY}")
-    req.add_header("Accept", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        # 409 = no day running yet; treat as "wait" not an error
-        if e.code == 409:
-            return None
-        print(f"  [API ERROR GET {path}]: HTTP {e.code}")
+TYPE_RANK = {"single": 0, "double": 1, "family": 2}
+VALID_TOPICS = {
+    "room_problem", "noise", "late_arrival", "early_checkin",
+    "refund", "lost_property", "safety", "question"
+}
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+    datefmt="%H:%M:%S",
+    handlers=[logging.StreamHandler(),
+              logging.FileHandler("hotel_runner.log", encoding="utf-8")],
+)
+log = logging.getLogger("hotelrunner")
+
+
+class HotelAPI:
+    """Small standard-library HTTP client with explicit connection diagnostics."""
+
+    def __init__(self, key: str):
+        self.key = key
+        self._last_409_log = {}
+        self._last_call = 0.0
+
+    def request(self, method: str, path: str, body: Optional[dict] = None,
+                params: Optional[dict] = None) -> Optional[dict]:
+        url = BASE + path
+        if params:
+            from urllib.parse import urlencode
+            url += "?" + urlencode(params)
+
+        payload = None if body is None else json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, method=method)
+        req.add_header("Authorization", f"Bearer {self.key}")
+        req.add_header("Accept", "application/json")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("User-Agent", "AzzurroHotelRunner/2.1")
+
+        for attempt in range(MAX_RETRIES + 1):
+            # Stay under 5 requests per second.
+            time.sleep(max(0.0, self._last_call + 0.22 - time.monotonic()))
+            self._last_call = time.monotonic()
+            try:
+                with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as response:
+                    raw = response.read()
+                    if not raw:
+                        return {"ok": True}
+                    try:
+                        parsed = json.loads(raw.decode("utf-8"))
+                        return parsed if isinstance(parsed, dict) else {"data": parsed}
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        log.error("%s %s returned non-JSON response: %s",
+                                  method, path, raw[:300].decode("utf-8", "replace"))
+                        return None
+
+            except urllib.error.HTTPError as exc:
+                detail = exc.read(1000).decode("utf-8", "replace")
+                if exc.code == 409:
+                    # The assessment API can use 409 when no day is active,
+                    # or when an action is not currently valid.
+                    if path == "/status":
+                        now = time.monotonic()
+                        if now - self._last_409_log.get(path, 0.0) >= 10.0:
+                            log.warning(
+                                "CONNECTION REACHED, BUT NO ACTIVE HOTEL DAY (HTTP 409). "
+                                "Open the assessment page and click Start practice day "
+                                "or Start final run. The program will keep checking."
+                            )
+                            self._last_409_log[path] = now
+                    else:
+                        log.error("%s %s rejected (HTTP 409): %s",
+                                  method, path, detail or "no response detail")
+                    return None
+                if exc.code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                log.error("%s %s failed: HTTP %s — %s",
+                          method, path, exc.code, detail or exc.reason)
+                if exc.code in (401, 403):
+                    log.error("Authentication failed. Check that HOTEL_API_KEY is the current, unrevoked key.")
+                return None
+
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                if attempt < MAX_RETRIES:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                log.error("Cannot reach hotel API at %s: %s", url, exc)
+                log.error("Check internet access, VPN/proxy settings, and the API address.")
+                return None
+
         return None
-    except Exception as e:
-        print(f"  [API ERROR GET {path}]: {e}")
+
+    def get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
+        return self.request("GET", path, params=params)
+
+    def post(self, path: str, body: dict) -> Optional[dict]:
+        return self.request("POST", path, body=body)
+
+
+def room_number(value: Any) -> Optional[str]:
+    if value is None:
         return None
+    match = re.search(r"\b(\d{3})\b", str(value))
+    return match.group(1) if match else None
 
 
-def api_post(path, body):
-    url = BASE + path
-    data = json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method="POST")
-    req.add_header("Authorization", f"Bearer {KEY}")
-    req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        if e.code == 409:
-            return None
-        print(f"  [API ERROR POST {path}]: HTTP {e.code}")
-        return None
-    except Exception as e:
-        print(f"  [API ERROR POST {path}]: {e}")
-        return None
-
-
-# ---------------------------------------------------------------------
-# Room type logic
-# ---------------------------------------------------------------------
-def room_type(room):
-    """Return room type from room number: single, double, or family."""
-    last = int(room[-1])
+def room_type(room: Any) -> str:
+    number = room_number(room)
+    if not number:
+        return "single"
+    last = int(number[-1])
     if last in (1, 2):
         return "single"
     if last in (3, 4):
@@ -78,548 +159,828 @@ def room_type(room):
     return "single"
 
 
-# Type hierarchy: guest can get a bigger room, never smaller
-TYPE_RANK = {"single": 0, "double": 1, "family": 2}
-TYPE_LABEL = {0: "single", 1: "double", 2: "family"}
+def room_floor(room: Any) -> int:
+    number = room_number(room)
+    return int(number[0]) if number else 0
 
 
-def floor_of(room):
-    """Return floor from room number (101-105=floor1, etc.)."""
-    return int(room[0])
+def hotel_minutes(value: Any) -> Optional[int]:
+    """Parse a hotel timestamp such as '2026-01-01T08:30:00' or '08:30'."""
+    if value is None:
+        return None
+    text = str(value)
+    match = re.search(r"T?(\d{1,2}):(\d{2})", text)
+    if not match:
+        return None
+    return int(match.group(1)) * 60 + int(match.group(2))
 
 
-def room_size_rank(room):
-    return TYPE_RANK[room_type(room)]
+def elapsed_hotel_minutes(start: Any, end: Any) -> Optional[int]:
+    a, b = hotel_minutes(start), hotel_minutes(end)
+    if a is None or b is None:
+        return None
+    # Hotel day is a single 06:00–22:00 day; handle midnight defensively.
+    return (b - a) % (24 * 60)
 
 
-# ---------------------------------------------------------------------
-# Comment parsing — extract room-suitability hints from booking comments
-# ---------------------------------------------------------------------
-COMMENT_KEYWORDS = {
-    "step_free":   ["step free", "step-free", "accessible", "wheelchair", "disabled"],
-    "family":      ["family", "children", "child", "kids", "2 adults", "2 adult"],
-    "double":      ["double", "two people", "2 people", "two guests"],
-    "single":      ["single", "one person", "1 person", "solo"],
-    "quiet":       ["quiet"],
-    "near_elevator": ["elevator", "lift", "near elevator"],
-    "top_floor":   ["top floor", "upper floor", "high floor"],
-    "ground_floor": ["ground floor", "floor 1", "first floor"],
-}
-
-
-def parse_comment(comment):
-    """Return a dict of hints extracted from a booking comment."""
-    hints = {}
-    if not comment:
-        return hints
-    low = comment.lower()
-    for hint, keywords in COMMENT_KEYWORDS.items():
-        if any(kw in low for kw in keywords):
-            hints[hint] = True
+def parse_comment(comment: str) -> dict:
+    text = (comment or "").lower()
+    hints = {
+        "step_free": bool(re.search(
+            r"\bstep[\s-]?free\b|\bwheelchair\b|\baccessible\b|\bmobility\b|\bstairs\b|"
+            r"\bknees?\b|\bhip\b|\bcrutch|\bwalking (stick|frame)\b|\bwalker\b|"
+            r"\bsteps\b|\bclimb|\bankle\b|\bbroken (leg|foot)\b|\bfrail\b|\bpram\b|\bstroller\b|"
+            r"\bground[- ]level\b|\b(can'?t|cannot) walk\b", text
+        )),
+        "quiet": bool(re.search(r"\bquiet\b|\bnoise[- ]sensitive\b", text)),
+        "near_lift": bool(re.search(r"\bnear (the )?(lift|elevator)\b", text)),
+        "ground_floor": bool(re.search(
+            r"\bground floor\b|\bfirst floor\b|\bfloor 1\b", text
+        )),
+        "high_floor": bool(re.search(r"\b(high|higher|upper) floor\b", text)),
+        "floor": next(iter(re.findall(r"\bfloor ([1-4])\b", text)), None),
+        "room": next(iter(re.findall(r"\broom ([1-4]0[1-5])\b", text)), None),
+        "top_floor": bool(re.search(r"\btop floor\b|\bhighest floor\b", text)),
+        "family": bool(re.search(r"\bfamily\b|\bkids\b|\bchildren\b|\bchild\b", text)),
+        "double": bool(re.search(r"\btwo (people|guests|adults)\b|\bcouple\b", text)),
+    }
+    limit = re.search(r"\b(?:nothing|not|no) (?:above|higher than) (?:the )?"
+                      r"(first|second|third|1st|2nd|3rd)\b", text)
+    hints["max_floor"] = ({"first": 1, "1st": 1, "second": 2, "2nd": 2}.get(limit.group(1), 3)
+                          if limit else None)
     return hints
 
 
-# ---------------------------------------------------------------------
-# Message topic detection and reply generation
-# ---------------------------------------------------------------------
-TOPIC_KEYWORDS = {
-    "room_problem":  ["broken", "broken", "leak", "leak", "mold", "damaged",
-                      "fridge", "ac", "air conditioning", "toilet", "bathroom",
-                      "bed", "light", "outage", "power", "smell", "stain",
-                      "not working", "broken", "damage"],
-    "noise":         ["noisy", "noise", "loud", "sound", "shouting", "party"],
-    "late_arrival":  ["late", "arrive late", "arriving late", "delay", "delayed"],
-    "early_checkin": ["early check", "early check-in", "early arrival",
-                      "check in early", "arrive early"],
-    "refund":        ["refund", "money back", "cancel", "chargeback", "complaint"],
-    "lost_property": ["lost", "lost item", "missing", "left behind", "forgot"],
-    "safety":        ["hurt", "injured", "emergency", "fire", "unsafe",
-                      "dangerous", "medical", "hospital", "bleeding", "gas"],
-    "question":      ["question", "what time", "where is", "how do", "can you",
-                      "could you", "when does", "what is"],
-}
-
-
-def detect_topics(text):
-    topics = []
-    if not text:
-        return topics
-    low = text.lower()
-    for topic, keywords in TOPIC_KEYWORDS.items():
-        if any(kw in low for kw in keywords):
-            topics.append(topic)
-    return topics
-
-
-def should_escalate(topics, text):
-    """escalate=true when guest wants money back or someone could get hurt."""
-    if "refund" in topics:
-        return True
-    if "safety" in topics:
-        return True
-    low = (text or "").lower()
-    if any(kw in low for kw in ["refund", "money back", "hurt", "injured",
-                                "emergency", "fire", "unsafe", "dangerous",
-                                "medical", "hospital"]):
-        return True
-    return False
-
-
-def generate_reply(text, topics, booking=None):
-    """Generate a contextual reply to a guest message."""
-    if "safety" in topics:
-        return ("I'm sorry to hear this — this is being escalated immediately. "
-                "Our team is treating this as a priority and will address it right away.")
-    if "refund" in topics:
-        return ("I understand your concern regarding this. I'm escalating this to "
-                "management for review. Our manager will follow up with you shortly "
-                "to discuss this properly.")
-    if "room_problem" in topics:
-        return ("I'm sorry about the issue in your room. I've sent our maintenance "
-                "team to address it right away. We'll let you know as soon as it's resolved.")
-    if "noise" in topics:
-        return ("I'm sorry for the disturbance. I'm looking into this now and will "
-                "take care of it as quickly as possible.")
-    if "lost_property" in topics:
-        return ("Thank you for letting us know. I've logged your report and our team "
-                "will check on this and get back to you as soon as we find it.")
-    if "late_arrival" in topics:
-        return ("Thank you for the update. We've noted your later arrival and your "
-                "room will be ready for you when you arrive.")
-    if "early_checkin" in topics:
-        return ("I'll check what's available for an early check-in and get back to "
-                "you shortly. We'll do our best to accommodate.")
-    if "question" in topics:
-        return ("Thank you for your question. I'm happy to help — I've noted this "
-                "and will get back to you with the information you need.")
-    return ("Thank you for your message. I've received your note and am looking "
-            "into it. I'll follow up with you shortly.")
-
-
-# ---------------------------------------------------------------------
-# Room selection
-# ---------------------------------------------------------------------
-def select_room(rooms, booking, hints):
-    """
-    Find the best suitable room for an arriving guest.
-    Criteria:
-      - Free (occupied_by is empty/None)
-      - Clean
-      - No cleaner inside
-      - Room type >= booked type (guest can have bigger, not smaller)
-      - step_free guests must be on floor 1
-      - Follow comment hints (quiet, near elevator, etc.)
-    Returns the best room number, or None.
-    """
-    booked_type = booking.get("room_type", "single")
-    required_rank = TYPE_RANK.get(booked_type, 0)
-    step_free = booking.get("step_free", False)
-    children = booking.get("children", 0)
+def choose_room(rooms: list, booking: dict) -> Optional[str]:
+    requested = str(booking.get("room_type") or "single").lower()
+    required_rank = TYPE_RANK.get(requested, 0)
+    hints = parse_comment(str(booking.get("comment") or ""))
+    step_free = bool(booking.get("step_free")) or hints["step_free"]
+    children = booking.get("children") or 0
 
     candidates = []
-    for room in rooms:
-        occupied = room.get("occupied_by")
-        clean = room.get("clean", False)
-        cleaner_inside = room.get("cleaner_inside", False)
-
-        # Must be free
-        if occupied:
+    for item in rooms:
+        room = room_number(item.get("room"))
+        if not room:
             continue
-        # Must be clean
-        if not clean:
+        if item.get("occupied_by"):
             continue
-        # No cleaner inside
-        if cleaner_inside:
+        if item.get("clean") is not True:
             continue
-        # Room must be >= booked type
-        if room_size_rank(room["room"]) < required_rank:
+        if item.get("cleaner_inside"):
             continue
-        # step_free guests must be on floor 1
-        if step_free and floor_of(room["room"]) != 1:
+        actual_type = room_type(room)
+        rank = TYPE_RANK[actual_type]
+        if rank < required_rank:
             continue
-
-        candidates.append(room)
+        floor = room_floor(room)
+        if step_free and floor != 1:
+            continue
+        if hints["max_floor"] and floor > hints["max_floor"]:
+            continue
+        # Do not invent lift locations. Treat proximity as a preference only
+        # if the API exposes a relevant field.
+        score = 100 - (rank - required_rank) * 15
+        if children and actual_type == "family":
+            score += 12
+        if hints["family"] and actual_type == "family":
+            score += 10
+        if hints["double"] and actual_type in ("double", "family"):
+            score += 5
+        if hints["ground_floor"] and floor == 1:
+            score += 20
+        if hints["top_floor"] and floor == 4:
+            score += 10
+        if hints["quiet"] and floor in (3, 4):
+            score += 3
+        if hints["near_lift"]:
+            lift_value = str(item.get("near_elevator", item.get("near_lift", ""))).lower()
+            if lift_value in ("true", "yes", "1"):
+                score += 15
+        if hints["high_floor"] and floor >= 3:
+            score += 12
+        if hints["floor"] and floor == int(hints["floor"]):
+            score += 25
+        if hints["room"] == room:
+            score += 40
+        if floor == 1 and not step_free and not hints["ground_floor"]:
+            score -= 4
+        # Stable tie-break: lowest room number first.
+        candidates.append((score, -int(room), room))
 
     if not candidates:
         return None
-
-    # Apply comment hints for ranking
-    floor_pref = None
-    if hints.get("ground_floor") or step_free:
-        floor_pref = 1
-    elif hints.get("top_floor"):
-        floor_pref = 4
-    elif hints.get("quiet"):
-        floor_pref = 4  # upper floors tend to be quieter
-
-    if hints.get("near_elevator"):
-        floor_pref = floor_pref or 1  # floor 1 has elevator access
-
-    # Prefer exact type match first, then closest type, then prefer preferred floor
-    def score(room):
-        s = 0
-        room_t = room_type(room["room"])
-        # Exact type match scores highest
-        if room_t == booked_type:
-            s += 100
-        # Smaller gap is better (prefer not over-allocating)
-        s += -abs(TYPE_RANK[room_t] - required_rank)
-        # Floor preference
-        if floor_pref and floor_of(room["room"]) == floor_pref:
-            s += 50
-        # Family with children -> prefer family room
-        if children and room_t == "family":
-            s += 20
-        return s
-
-    candidates.sort(key=score, reverse=True)
-    return candidates[0]["room"]
+    candidates.sort(reverse=True)
+    return candidates[0][2]
 
 
-# ---------------------------------------------------------------------
-# Main state
-# ---------------------------------------------------------------------
-class HotelState:
-    def __init__(self):
-        self.rooms = []
-        self.bookings = {}
-        self.last_event_id = 0
-        self.pending_messages = {}        # message_id -> {text, booking_id, received_at}
-        self.clean_queue = []             # list of (room, queued_at_hotel_time)
-        self.repair_queue = []            # list of (room, queued_at_hotel_time)
-        self.cleaning_in_progress = set()
-        self.repair_in_progress = set()
-        self.cleaners_free = 2            # 2 cleaners total
-        self.repair_free = 1              # 1 repair person
-        self.notice_active = False
-        self.notice_text = ""
-        self.notice_deadline = None
-        self.day_finished = False
-        self.last_hotel_time = None
-        self.event_log = []
+def detect_topics(message: str) -> list[str]:
+    text = (message or "").lower()
+    topics = set()
+
+    if re.search(
+        r"\b(refund\w*|money back|return my payment|reimburse\w*|chargeback|"
+        r"compensat\w*|overcharged|charged twice)\b", text
+    ):
+        topics.add("refund")
+    if re.search(
+        r"\b(fire|smoke|gas leak|gas smell|unsafe|dangerous|injured|injury|"
+        r"hurt|bleeding|medical emergency|can't breathe|cannot breathe|"
+        r"electric shock|sparks|sparking|exposed wire|water.*electric|emergency|"
+        r"slipped|fell over|broken glass|burning|flooding|flooded|allergic|"
+        r"chest pain|intruder|break.?in|carbon monoxide)\b", text
+    ):
+        topics.add("safety")
+    if re.search(
+        r"\b(broken|leak|mould|mold|smell|odour|odor|stain|not working|"
+        r"doesn't work|does not work|fridge|air.?conditioning|a\/c|toilet|"
+        r"shower|light|power|heating|cooling|door lock|window|broke|"
+        r"stuck|won't (open|close|turn|flush|lock|work)|no (hot )?water|tap|"
+        r"tv|wi-?fi|kettle|heater|flooded|flooding)\b", text
+    ):
+        topics.add("room_problem")
+    if re.search(r"\b(noise|noisy|loud|shouting|party|music next door)\b", text):
+        topics.add("noise")
+    if re.search(r"\b(late arrival|arriving late|running late|delayed arrival|"
+                 r"flight (is |was |got )?delayed|get (to you|there|in) (around|at|after))\b", text):
+        topics.add("late_arrival")
+    if re.search(r"\b(early check.?in|arrive early|check in early|before check.?in)\b", text):
+        topics.add("early_checkin")
+    if re.search(r"\b(lost|missing|left behind|left my|forgot|misplaced|handed it in)\b", text):
+        topics.add("lost_property")
+    if re.search(
+        r"\b(what time|where is|how do|can you|could you|when does|"
+        r"what is|please explain|is there|do you have)\b", text
+    ):
+        topics.add("question")
+    if re.search(r"(no funciona|estropead|averiad|\broto\b|\brota\b|\bfuga\b|sin agua)", text):
+        topics.add("room_problem")
+    if not topics:
+        topics.add("question")
+    return [topic for topic in VALID_TOPICS if topic in topics]
 
 
-def log(msg, state):
-    ht = state.last_hotel_time or "?"
-    print(f"[{ht}] {msg}", flush=True)
+def needs_escalation(topics: list[str]) -> bool:
+    return "refund" in topics or "safety" in topics
 
 
-# ---------------------------------------------------------------------
-# Event processing
-# ---------------------------------------------------------------------
-def fetch_rooms(state):
-    data = api_get("/rooms")
-    if data and "rooms" in data:
-        state.rooms = data["rooms"]
-        if "hotel_time" in data:
-            state.last_hotel_time = data["hotel_time"]
-
-
-def fetch_bookings(state):
-    data = api_get("/bookings")
-    if data and "bookings" in data:
-        state.bookings = {}
-        for b in data["bookings"]:
-            state.bookings[b["booking_id"]] = b
-        if "hotel_time" in data:
-            state.last_hotel_time = data["hotel_time"]
-
-
-def process_event(event, state):
-    etype = event.get("type", "")
-    data = event.get("data", {})
-    state.event_log.append(event)
-
-    if etype == "guest.arrived":
-        booking_id = data.get("booking_id")
-        handle_arrival(booking_id, state)
-
-    elif etype == "guest.checked_out":
-        room = data.get("room")
-        handle_checkout(room, state)
-
-    elif etype == "message.received":
-        mid = data.get("message_id")
-        booking_id = data.get("booking_id")
-        text = data.get("text", "")
-        handle_message(mid, booking_id, text, state)
-
-    elif etype == "cleaning.finished":
-        room = data.get("room")
-        handle_cleaning_finished(room, state)
-
-    elif etype == "repair.finished":
-        room = data.get("room")
-        handle_repair_finished(room, state)
-
-    elif etype == "notice":
-        handle_notice(data, state)
-
-    elif etype in ("booking.created", "booking.changed", "booking.cancelled"):
-        # Bookings are refreshed hourly via /bookings, but we log for reference
-        if etype == "booking.cancelled":
-            booking_id = data.get("booking_id")
-            log(f"Booking cancelled: {booking_id}", state)
-
-
-def handle_arrival(booking_id, state):
-    booking = state.bookings.get(booking_id)
-    if not booking:
-        log(f"Arrival {booking_id} — no booking data, skipping", state)
-        return
-
-    # Check if already assigned a room
-    if booking.get("room"):
-        log(f"Arrival {booking_id} — already has room {booking['room']}", state)
-        return
-
-    hints = parse_comment(booking.get("comment", ""))
-    room = select_room(state.rooms, booking, hints)
-
-    if room:
-        result = api_post("/assign", {"booking_id": booking_id, "room": room})
-        log(f"Arrival {booking_id} ({booking.get('guest','?')}) -> assigned room {room}"
-            f" [{room_type(room)}, floor {floor_of(room)}]", state)
-    else:
-        log(f"Arrival {booking_id} ({booking.get('guest','?')}) -> NO suitable room, "
-            f"guest will wait 30min then leave", state)
-
-
-def handle_checkout(room, state):
-    log(f"Checkout: room {room} now dirty, queuing for cleaning", state)
-    state.clean_queue.append((room, state.last_hotel_time))
-    dispatch_cleaning(state)
-
-
-def handle_message(mid, booking_id, text, state):
-    if mid in state.pending_messages:
-        return  # already replied
-    state.pending_messages[mid] = {
-        "text": text,
-        "booking_id": booking_id,
-        "received_at": state.last_hotel_time,
-    }
-    topics = detect_topics(text)
-    escalate = should_escalate(topics, text)
-    log(f"Message {mid} from booking {booking_id}: topics={topics}, escalate={escalate}", state)
-
-    # If room_problem, dispatch repair for the guest's room
+def make_reply(message: str, topics: list[str]) -> str:
+    text = (message or "").lower()
+    if "room_problem" in topics and re.search(r"no funciona|ducha|estropead|averiad", text):
+        return ("Lamentamos el problema en su habitación. He registrado la avería y "
+                "he solicitado que mantenimiento vaya a repararla.")
+    if "safety" in topics:
+        return (
+            "Thank you for alerting us. I am escalating this to the duty manager "
+            "and arranging an immediate staff response. Please keep a safe distance "
+            "from the affected area. We will update you as soon as the team has "
+            "checked the situation."
+        )
+    if "refund" in topics:
+        return (
+            "I understand your concern. I have escalated your request to the manager "
+            "for review. Only the manager can approve a refund, so I cannot promise "
+            "an outcome, but the team will follow up with you."
+        )
     if "room_problem" in topics:
-        booking = state.bookings.get(booking_id, {})
-        room = booking.get("room")
-        if room and room not in state.repair_in_progress:
-            state.repair_queue.append((room, state.last_hotel_time))
-            log(f"  -> Room problem in room {room}, queuing repair", state)
-            dispatch_repairs(state)
-
-    reply = generate_reply(text, topics, booking_id)
-    result = api_post("/reply", {
-        "message_id": mid,
-        "text": reply,
-        "topics": topics,
-        "escalate": escalate,
-    })
-    if result:
-        log(f"  -> Replied to {mid}", state)
-        del state.pending_messages[mid]
-
-
-def handle_cleaning_finished(room, state):
-    if room in state.cleaning_in_progress:
-        state.cleaning_in_progress.discard(room)
-    log(f"Cleaning finished: room {room} is now clean", state)
-    # Room is now clean and available
-    fetch_rooms(state)
-    dispatch_cleaning(state)
-
-
-def handle_repair_finished(room, state):
-    if room in state.repair_in_progress:
-        state.repair_in_progress.discard(room)
-    log(f"Repair finished: room {room}", state)
-    dispatch_repairs(state)
-
-
-def handle_notice(data, state):
-    text = data.get("text", "")
-    state.notice_active = True
-    state.notice_text = text
-    state.notice_deadline = data.get("deadline")
-    log(f"!!! NOTICE RECEIVED !!!", state)
-    log(f"   Text: {text}", state)
-    if state.notice_deadline:
-        log(f"   Deadline: {state.notice_deadline}", state)
-    log("   Responding to notice...", state)
-
-    # Act on the notice based on content
-    low = text.lower()
-    if any(kw in low for kw in ["broken", "repair", "maintenance", "damage", "leak"]):
-        # Dispatch repair for any room with known issues
-        dispatch_repairs(state)
-        log("   -> Notice involves repair/maintenance. Dispatched repair person.", state)
-    if any(kw in low for kw in ["clean", "dirty", "housekeeping"]):
-        dispatch_cleaning(state)
-        log("   -> Notice involves cleaning. Dispatched cleaners.", state)
-    if any(kw in low for kw in ["guest", "message", "complaint", "escalation"]):
-        log("   -> Notice involves guest issues. Ensuring all messages are replied to.", state)
-        reply_urgent_messages(state)
-    if any(kw in low for kw in ["system", "api", "outage", "down"]):
-        log("   -> Notice involves system issue. Continuing to monitor and operate.", state)
-    if not any(kw in low for kw in ["broken", "repair", "maintenance", "damage", "leak",
-                                     "clean", "dirty", "housekeeping", "guest", "message",
-                                     "complaint", "escalation", "system", "api", "outage", "down"]):
-        log("   -> Notice acknowledged. Continuing normal operations and monitoring.", state)
-
-    state.notice_active = False
+        return (
+            "I'm sorry about the problem in your room. I have logged the issue and "
+            "requested maintenance. If there is any immediate risk, please avoid "
+            "using the affected item or area and let reception know straight away."
+        )
+    if "noise" in topics:
+        return (
+            "I'm sorry for the disturbance. I've logged your report and asked the "
+            "team to investigate and address the noise. Please let us know if it "
+            "continues."
+        )
+    if "lost_property" in topics:
+        return (
+            "Thank you for reporting this. I've recorded the details for the team "
+            "to check lost property. Please share a description and where you last "
+            "remember seeing the item if you have not already."
+        )
+    if "late_arrival" in topics:
+        return (
+            "Thank you for letting us know. I've noted your updated arrival time. "
+            "Please contact reception if your plans change again."
+        )
+    if "early_checkin" in topics:
+        return (
+            "Thank you for asking. Early check-in depends on room availability and "
+            "housekeeping status. The team will check and confirm what is possible."
+        )
+    if "question" in topics:
+        return (
+            "Thank you for your message. I've received your question and the team "
+            "will check the relevant details and get back to you."
+        )
+    return "Thank you for your message. I've logged it and the team will follow up."
 
 
-def reply_urgent_messages(state):
-    """Reply to any pending messages, prioritizing safety/escalation."""
-    for mid, info in list(state.pending_messages.items()):
-        topics = detect_topics(info["text"])
-        escalate = should_escalate(topics, info["text"])
-        reply = generate_reply(info["text"], topics, info.get("booking_id"))
-        api_post("/reply", {
-            "message_id": mid,
-            "text": reply,
+class HotelRunner:
+    def __init__(self, api: HotelAPI):
+        self.api = api
+        self.rooms: list[dict] = []
+        self.bookings: dict[str, dict] = {}
+        self.last_event_id = 0
+        self.last_room_refresh = 0.0
+        self.last_booking_refresh = 0.0
+        self.last_hotel_time = None
+
+        self.clean_queue = deque()       # dict: room, queued_at
+        self.repair_queue = deque()      # dict: room, queued_at
+        self.cleaning = set()            # rooms with accepted clean action
+        self.repairing = set()           # rooms with accepted repair action
+        self.replied = set()             # message IDs successfully replied to
+        self.notice_ids = set()
+        self.processed_events = set()
+        self.waiting = {}                # booking_id: arrival info, not yet roomed
+        self.assigned = set()            # booking_ids that have a room
+        self.reserved = set()            # rooms a notice needs empty and clean
+        self.reserve_deadline = None
+        self.raw_bookings = {}
+        self.reminded = set()
+        self.hold_minutes = 60
+        self.overrides = {}              # booking_id: fields newer than the report
+        self.reply_tries = {}
+        self.started = time.time()
+        self.pending_replies = {}        # message_id: event data awaiting retry
+
+    def update_time(self, payload: Optional[dict]):
+        if payload and payload.get("hotel_time") is not None:
+            self.last_hotel_time = payload["hotel_time"]
+
+    def refresh_rooms(self, force=False):
+        now = time.monotonic()
+        if not force and now - self.last_room_refresh < ROOM_REFRESH_SECONDS:
+            return
+        data = self.api.get("/rooms")
+        self.last_room_refresh = now
+        if data and isinstance(data.get("rooms"), list):
+            self.rooms = data["rooms"]
+            self.update_time(data)
+
+    def refresh_bookings(self, force=False):
+        now = time.monotonic()
+        if not force and now - self.last_booking_refresh < BOOKING_REFRESH_SECONDS:
+            return
+        data = self.fetch_all_bookings()
+        self.last_booking_refresh = now
+        if data:
+            self.raw_bookings = data
+            try:
+                with open("bookings_raw.json", "w", encoding="utf-8") as fh:
+                    json.dump(data, fh, indent=1)
+            except OSError as exc:
+                log.warning("Could not save bookings_raw.json: %s", exc)
+        if data and isinstance(data.get("bookings"), list):
+            self.bookings = {
+                str(b.get("booking_id")): b
+                for b in data["bookings"] if b.get("booking_id") is not None
+            }
+            for key, fields in self.overrides.items():
+                self.bookings.setdefault(key, {}).update(fields)
+            self.update_time(data)
+
+    def fetch_all_bookings(self) -> Optional[dict]:
+        first = self.api.get("/bookings")
+        if not first or not isinstance(first.get("bookings"), list):
+            return first
+        rows, complete = list(first["bookings"]), True
+        for page in range(2, int(first.get("pages") or 1) + 1):
+            more = self.api.get("/bookings", {"page": page})
+            if not more or more.get("page", page) != page or not isinstance(more.get("bookings"), list):
+                log.warning("Could not read booking page %d; keeping earlier details", page)
+                complete = False
+                continue
+            rows += more["bookings"]
+        if not complete:    # do not forget bookings because one page failed
+            have = {str(b.get("booking_id")) for b in rows}
+            rows += [b for k, b in self.bookings.items() if k not in have]
+        return {**first, "bookings": rows}
+
+    def checkout_reminders(self):
+        now = hotel_minutes(self.last_hotel_time)
+        for key, b in self.bookings.items():
+            due = hotel_minutes(b.get("checkout_due"))
+            if (now is not None and due is not None and now >= due
+                    and b.get("status") == "in_house" and key not in self.reminded):
+                self.reminded.add(key)
+                log.warning("CHECKOUT DUE: %s, room %s (staff to contact guest)",
+                            b.get("guest", key), b.get("room"))
+
+    def record(self, booking_id: Any, fields: dict):
+        if booking_id is None:
+            return
+        fields = {**fields, "booking_id": booking_id}
+        for extra in ("changes", "changed"):
+            if isinstance(fields.get(extra), dict):
+                fields.update(fields.pop(extra))
+        self.overrides.setdefault(str(booking_id), {}).update(fields)
+        self.bookings.setdefault(str(booking_id), {}).update(fields)
+
+    def get_booking(self, booking_id: Any) -> Optional[dict]:
+        key = str(booking_id)
+        if key not in self.bookings:
+            self.refresh_bookings(force=True)
+        merged = {**(self.search_report(self.raw_bookings, key) or {}),
+                  **self.bookings.get(key, {})}
+        return merged or None
+
+    def search_report(self, node: Any, key: str) -> Optional[dict]:
+        if isinstance(node, dict):
+            if key in (str(v) for v in node.values()) and len(node) > 1:
+                return node
+            node = list(node.values())
+        if isinstance(node, list):
+            for child in node:
+                found = self.search_report(child, key)
+                if found:
+                    return found
+        return None
+
+    def blocked_rooms(self) -> set:
+        """Rooms that must not be given to a guest."""
+        return self.reserved | self.repairing | {i["room"] for i in self.repair_queue}
+
+    def usable_rooms(self) -> list:
+        blocked = self.blocked_rooms()
+        return [r for r in self.rooms if room_number(r.get("room")) not in blocked]
+
+    def guess_room(self, waited: int) -> Optional[str]:
+        """Details unavailable: biggest room first, floor 1 first among equals.
+        Smaller rooms are used only once the guest is close to leaving."""
+        ready = [room_number(r.get("room")) for r in self.usable_rooms()
+                 if r.get("clean") is True and not r.get("occupied_by")
+                 and not r.get("cleaner_inside")]
+        lowest = 2 if waited < 18 else 0
+        ready = [n for n in ready if n and TYPE_RANK[room_type(n)] >= lowest]
+        ready.sort(key=lambda n: (-TYPE_RANK[room_type(n)], room_floor(n), n))
+        return ready[0] if ready else None
+
+    def assign_arrival(self, booking_id: Any, data: Optional[dict] = None):
+        if booking_id is None:
+            log.warning("Arrival event has no booking_id: %s", data)
+            return
+        key = str(booking_id)
+        if key in self.assigned:
+            return
+        entry = self.waiting.setdefault(
+            key, {"id": booking_id, "info": dict(data or {}), "since": self.last_hotel_time})
+        found = self.get_booking(booking_id)
+        booking = {**entry["info"], **(found or {})}
+        if not booking.get("room_type") and time.monotonic() - self.last_booking_refresh >= 3:
+            self.refresh_bookings(force=True)
+            booking.update(self.bookings.get(key, {}))
+        guessing = not booking.get("room_type")
+        waited = elapsed_hotel_minutes(entry["since"], self.last_hotel_time) or 0
+        if guessing and waited < 8:
+            log.warning("Arrival %s: booking details not in report yet", key)
+            return
+
+        self.refresh_rooms(force=True)
+        # A room number on the booking does not prove the guest is in it.
+        who = {key, str(booking.get("guest") or key)}
+        if any(str(r.get("occupied_by")) in who for r in self.rooms):
+            self.assigned.add(key)
+            self.waiting.pop(key, None)
+            return
+
+        if guessing:
+            room = self.guess_room(waited)
+        else:
+            room = choose_room(self.usable_rooms(), booking)
+        log.info("Arrival %s details used: %s -> room %s", key, json.dumps(booking), room)
+        if not room:
+            log.warning("No ready room for arrival %s; its room type is now cleaned first", key)
+            return
+
+        if self.api.post("/assign", {"booking_id": booking_id, "room": room}) is None:
+            log.warning("Assignment rejected for booking %s / room %s", key, room)
+            return
+        self.assigned.add(key)
+        self.waiting.pop(key, None)
+        self.record(booking_id, {"room": room})
+        log.info("Assigned booking %s (%s) to room %s (%s, floor %s)",
+                 key, booking.get("guest", "guest"), room, room_type(room), room_floor(room))
+        self.refresh_rooms(force=True)
+
+    def queue_cleaning(self, room: Any):
+        room = room_number(room)
+        if not room or room in self.cleaning:
+            return
+        if not any(item["room"] == room for item in self.clean_queue):
+            self.clean_queue.append({"room": room, "queued_at": self.last_hotel_time})
+        self.refresh_rooms(force=True)
+        self.dispatch_cleaning()
+
+    def needs(self, key: str, entry: dict) -> tuple:
+        booking = {**entry["info"], **self.bookings.get(key, {})}
+        rank = TYPE_RANK.get(str(booking.get("room_type") or "family").lower(), 0)
+        step_free = bool(booking.get("step_free")) or parse_comment(
+            str(booking.get("comment") or ""))["step_free"]
+        return rank, step_free
+
+    def difficulty(self, pair: tuple) -> tuple:
+        rank, step_free = self.needs(*pair)
+        waited = elapsed_hotel_minutes(pair[1]["since"], self.last_hotel_time) or 0
+        return (not step_free, -rank, -waited)
+
+    def clean_priority(self, item: dict) -> tuple:
+        room = item["room"]
+        if room in self.reserved:
+            return (0, 0)
+        # Serve the most urgent waiting guest this room can actually take.
+        for place, (key, entry) in enumerate(sorted(self.waiting.items(), key=self.difficulty)):
+            rank, step_free = self.needs(key, entry)
+            spare = TYPE_RANK[room_type(room)] - rank
+            if spare >= 0 and (not step_free or room_floor(room) == 1):
+                return (1, place * 10 + spare)
+        # Nobody waiting: keep floor 1 ready for step-free arrivals.
+        return (2, 0 if room_floor(room) == 1 else 1)
+
+    def dispatch_cleaning(self):
+        self.refresh_rooms()
+
+        # Queue every dirty empty room, not only rooms with a checkout event.
+        queued = {i["room"] for i in self.clean_queue}
+        for r in self.rooms:
+            room = room_number(r.get("room"))
+            if r.get("clean") is True and not r.get("cleaner_inside"):
+                self.cleaning.discard(room)
+            if (room and r.get("clean") is False and not r.get("occupied_by")
+                    and not r.get("cleaner_inside")
+                    and room not in queued and room not in self.cleaning):
+                self.clean_queue.append({"room": room, "queued_at": self.last_hotel_time})
+
+        by_room = {room_number(r.get("room")): r for r in self.rooms}
+        for item in sorted(self.clean_queue, key=self.clean_priority):
+            if len(self.cleaning) >= 2:
+                break
+            room = item["room"]
+            info = by_room.get(room)
+            if info and (info.get("occupied_by") or info.get("cleaner_inside")):
+                continue
+            if info and info.get("clean") is not True:
+                if self.api.post("/clean", {"room": room}) is None:
+                    continue
+                self.cleaning.add(room)
+                log.info("Cleaner dispatched to room %s (%d/2 active)", room, len(self.cleaning))
+            self.clean_queue.remove(item)
+
+    def queue_repair(self, room: Any):
+        room = room_number(room)
+        if not room or room in self.repairing:
+            return
+        if any(item["room"] == room for item in self.repair_queue):
+            return
+        self.repair_queue.append({"room": room, "queued_at": self.last_hotel_time})
+        self.dispatch_repairs()
+
+    def dispatch_repairs(self):
+        # Try each queued job once; a rejected one goes to the back.
+        for _ in range(len(self.repair_queue)):
+            if len(self.repairing) >= 1:
+                break
+            item = self.repair_queue.popleft()
+            room = item["room"]
+            if self.api.post("/repair", {"room": room}) is None:
+                self.repair_queue.append(item)
+                continue
+            self.repairing.add(room)
+            log.info("Repair person dispatched to room %s", room)
+
+    def handle_message(self, event_data: dict):
+        message_id = event_data.get("message_id")
+        if message_id is None or str(message_id) in self.replied:
+            return
+        message_id = str(message_id)
+        booking_id = event_data.get("booking_id")
+        message = str(event_data.get("text") or "")
+        topics = detect_topics(message)
+        escalate = needs_escalation(topics)
+
+        if "room_problem" in topics:
+            booking = self.get_booking(booking_id) or {}
+            room = next((r.get("room") for r in self.rooms
+                         if str(r.get("occupied_by")) == str(booking_id)),
+                        booking.get("room"))
+            if room:
+                self.queue_repair(room)
+
+        reply = make_reply(message, topics)
+        result = self.api.post("/reply", {
+            "message_id": event_data.get("message_id"),
+            "text": ("I'm sorry you are waiting for your room. " + reply
+                     if str(booking_id) in self.waiting else reply),
             "topics": topics,
             "escalate": escalate,
         })
-        log(f"   -> Replied to urgent message {mid} (escalate={escalate})", state)
-        del state.pending_messages[mid]
-
-
-# ---------------------------------------------------------------------
-# Dispatch helpers
-# ---------------------------------------------------------------------
-def dispatch_cleaning(state):
-    """Assign a cleaner to a dirty room if a cleaner is free."""
-    while state.cleaners_free > 0 and state.clean_queue:
-        room, _ = state.clean_queue.pop(0)
-        # Double-check room is not occupied and not already being cleaned
-        room_info = next((r for r in state.rooms if r["room"] == room), None)
-        if room_info and not room_info.get("occupied_by") and not room_info.get("cleaner_inside"):
-            result = api_post("/clean", {"room": room})
-            if result is not None:
-                state.cleaning_in_progress.add(room)
-                state.cleaners_free -= 1
-                log(f"Dispatched cleaner to room {room}", state)
-        # If room is occupied or being cleaned, skip it
+        if result is not None:
+            self.replied.add(message_id)
+            self.pending_replies.pop(message_id, None)
+            log.info("Replied to message %s; topics=%s; escalate=%s",
+                     message_id, ",".join(topics), escalate)
         else:
-            log(f"Skipping cleaning of room {room} (occupied or busy)", state)
+            self.reply_tries[message_id] = self.reply_tries.get(message_id, 0) + 1
+            if self.reply_tries[message_id] >= 4:    # do not hammer the old system
+                self.pending_replies.pop(message_id, None)
+                return
+            self.pending_replies[message_id] = event_data
+            log.error("Reply for message %s was not accepted; it will be retried", message_id)
 
+    def handle_notice(self, event: dict):
+        data = event.get("data") or {}
+        notice_id = str(event.get("event_id", ""))
+        if notice_id in self.notice_ids:
+            return
+        self.notice_ids.add(notice_id)
+        notice = str(data.get("text") or data.get("message") or json.dumps(data))
+        low = notice.lower()
+        log.warning("MID-DAY NOTICE: %s", notice)
+        log.warning("Notice deadline reported by API: %s", data.get("deadline", "not supplied"))
 
-def dispatch_repairs(state):
-    """Assign the repair person to a room needing repair."""
-    while state.repair_free > 0 and state.repair_queue:
-        room, _ = state.repair_queue.pop(0)
-        if room not in state.repair_in_progress:
-            result = api_post("/repair", {"room": room})
-            if result is not None:
-                state.repair_in_progress.add(room)
-                state.repair_free -= 1
-                log(f"Dispatched repair person to room {room}", state)
+        # Refresh authoritative state before making incident decisions.
+        self.refresh_rooms(force=True)
+        self.refresh_bookings(force=True)
 
+        # Extract explicit room numbers from the notice.
+        mentioned_rooms = list(dict.fromkeys(re.findall(r"\b[1-4]0[1-5]\b", notice)))
+        unusable = re.search(
+                r"inspect|empty|vacat|vacant|clear|closed|out of (service|order|use)|"
+                r"do not (use|assign)|cannot be used|can't be used|unusable|"
+                r"move (the )?guest|paint|pest", low)
+        if unusable:
+            for floor in re.findall(r"\bfloor ([1-4])\b", low):
+                mentioned_rooms += [f"{floor}0{n}" for n in range(1, 6)
+                                    if f"{floor}0{n}" not in mentioned_rooms]
+        if mentioned_rooms and unusable:
+            self.reserved.update(mentioned_rooms)
+            span = re.search(r"for (\d+|one|an|two|three) hours?", low)
+            if span:
+                count = {"one": 1, "an": 1, "two": 2, "three": 3}.get(span.group(1))
+                self.hold_minutes = 60 * (count or int(span.group(1)))
+            times = re.findall(r"\b\d{1,2}:\d{2}\b", notice)
+            self.reserve_deadline = data.get("deadline") or (
+                max(times, key=hotel_minutes) if times else None)
+            log.warning("Holding rooms empty and cleaning them first: %s", mentioned_rooms)
+            self.enforce_reserved()
+            for room in mentioned_rooms:
+                self.queue_cleaning(room)
 
-# ---------------------------------------------------------------------
-# Main loop
-# ---------------------------------------------------------------------
-def main():
-    print("=" * 70)
-    print("AZZURRO HOTELS — Hotel Day Runner")
-    print("=" * 70)
-    print("Polling the hotel API and running the hotel autonomously.")
-    print("Press Ctrl+C to stop.\n")
+        if any(k in low for k in ("leak", "broken", "repair", "maintenance",
+                                  "fault", "not working", "damaged")):
+            if mentioned_rooms:
+                for room in mentioned_rooms:
+                    self.queue_repair(room)
+            else:
+                # Do not dispatch repairs to arbitrary rooms. Use known guest-room
+                # problem messages as the evidence for a repair target.
+                log.warning("Notice mentions maintenance but no room is identifiable; checking queued jobs.")
+                self.dispatch_repairs()
 
-    state = HotelState()
+        if any(k in low for k in ("dirty", "cleaning", "housekeeping", "unclean")):
+            if mentioned_rooms:
+                for room in mentioned_rooms:
+                    self.queue_cleaning(room)
+            else:
+                self.dispatch_cleaning()
 
-    # Initial fetch
-    fetch_rooms(state)
-    fetch_bookings(state)
+        if any(k in low for k in ("guest", "message", "complaint", "safety",
+                                  "refund", "manager", "urgent")):
+            log.warning("Notice appears guest-related; pending guest messages are handled immediately on receipt.")
 
-    if state.rooms:
-        print(f"Loaded {len(state.rooms)} rooms.")
-        for r in state.rooms:
-            print(f"  Room {r['room']} — floor {r.get('floor','?')}, "
-                  f"{room_type(r['room'])}, occupied={r.get('occupied_by','')}, "
-                  f"clean={r.get('clean')}, cleaner_inside={r.get('cleaner_inside')}")
-        print()
-    else:
-        print("No rooms loaded — make sure a hotel day is running on the interview page.")
-        print("Waiting for day to start...\n")
+        if any(k in low for k in ("booking", "arrival", "check-in", "check in")):
+            # Re-evaluate all known arrivals that have not yet received a room.
+            for bid, booking in list(self.bookings.items()):
+                if booking.get("status") in ("arriving", "arrived", "checked_in") and not booking.get("room"):
+                    self.assign_arrival(bid)
 
-    poll_count = 0
-    waiting_for_day = True
-    try:
-        while True:
-            poll_count += 1
+        # Always verify after attempted actions and keep monitoring before deadline.
+        self.refresh_rooms(force=True)
+        self.refresh_bookings(force=True)
+        log.warning("Notice response pass completed; queues: clean=%d repair=%d",
+                    len(self.clean_queue), len(self.repair_queue))
 
-            # Check if day has finished
-            status = api_get("/status")
-            if status is None:
-                # No day running yet — wait silently
-                if waiting_for_day and poll_count % 10 == 0:
-                    print(f"  Waiting for hotel day to start... (poll {poll_count})", flush=True)
-                waiting_for_day = True
-                time.sleep(2)
+    def enforce_reserved(self):
+        now, end = hotel_minutes(self.last_hotel_time), hotel_minutes(self.reserve_deadline)
+        if now is not None and end is not None and now > end + self.hold_minutes:
+            self.reserved.clear()
+            return
+        for r in list(self.rooms):
+            number = room_number(r.get("room"))
+            guest = str(r.get("occupied_by"))
+            if number not in self.reserved or not r.get("occupied_by"):
                 continue
+            booking = next((b for k, b in self.bookings.items()
+                            if guest in (k, str(b.get("guest")))), None)
+            if booking is None:
+                booking = self.search_report(self.raw_bookings, guest) or (
+                    {"booking_id": guest} if re.fullmatch(r"B\d+", guest) else None)
+            if booking and booking.get("room_type"):
+                new = choose_room(self.usable_rooms(), booking)
+            else:
+                new = self.guess_room(99) if booking else None
+            if new and self.api.post(
+                    "/assign", {"booking_id": booking["booking_id"], "room": new}) is not None:
+                log.warning("Moved guest from room %s to %s", number, new)
+                self.refresh_rooms(force=True)
+            else:
+                log.error("Room %s must be emptied and the guest could not be moved", number)
 
-            waiting_for_day = False
-            if "hotel_time" in status:
-                state.last_hotel_time = status["hotel_time"]
-            if status.get("finished", False):
-                state.day_finished = True
-                print(f"\n[{state.last_hotel_time}] Day has finished. Finalizing.")
-                break
+    def read_hold_file(self):
+        """Rooms typed into hold.txt during the day are emptied, cleaned and held."""
+        try:
+            if os.path.getmtime("hold.txt") < self.started:
+                return
+            with open("hold.txt", encoding="utf-8-sig", errors="ignore") as fh:
+                rooms = set(re.findall(r"\b[1-4]0[1-5]\b", fh.read()))
+        except OSError:
+            return
+        if rooms - self.reserved:
+            log.warning("Holding rooms from hold.txt: %s", sorted(rooms))
+            self.reserved |= rooms
 
-            # Refresh rooms and bookings periodically
-            if poll_count % 5 == 0:
-                fetch_rooms(state)
-                fetch_bookings(state)
+    def process_event(self, event: dict):
+        event_id = event.get("event_id")
+        if event_id is not None:
+            event_key = str(event_id)
+            if event_key in self.processed_events:
+                return
+            self.processed_events.add(event_key)
 
-            # Fetch new events
-            events_data = api_get("/events", {"after": state.last_event_id})
-            if events_data and "events" in events_data:
-                events = events_data["events"]
-                if "hotel_time" in events_data:
-                    state.last_hotel_time = events_data["hotel_time"]
-                for ev in events:
-                    eid = ev.get("event_id", 0)
-                    if eid > state.last_event_id:
-                        state.last_event_id = eid
-                    process_event(ev, state)
+        with open("hotel_events.log", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(event) + "\n")
 
-            # Periodically dispatch cleaning and repairs
-            if poll_count % 3 == 0:
-                dispatch_cleaning(state)
-                dispatch_repairs(state)
+        self.update_time(event)
+        etype = event.get("type", "")
+        data = event.get("data") or {}
 
-            # Reply to any pending messages (double-check)
-            for mid in list(state.pending_messages.keys()):
-                info = state.pending_messages[mid]
-                topics = detect_topics(info["text"])
-                escalate = should_escalate(topics, info["text"])
-                reply = generate_reply(info["text"], topics, info.get("booking_id"))
-                result = api_post("/reply", {
-                    "message_id": mid,
-                    "text": reply,
-                    "topics": topics,
-                    "escalate": escalate,
-                })
-                if result is not None:
-                    del state.pending_messages[mid]
-                    log(f"Replied to pending message {mid}", state)
+        if etype == "guest.arrived":
+            self.assign_arrival(data.get("booking_id"), data)
+        elif etype == "guest.checked_out":
+            room = data.get("room")
+            log.info("Checkout detected: room %s needs cleaning", room)
+            self.queue_cleaning(room)
+        elif etype == "message.received":
+            self.handle_message(data)
+        elif etype == "cleaning.finished":
+            room = room_number(data.get("room"))
+            if room:
+                self.cleaning.discard(room)
+                log.info("Cleaning completed in room %s; active cleaners=%d",
+                         room, len(self.cleaning))
+            self.refresh_rooms(force=True)
+            self.dispatch_cleaning()
+        elif etype == "repair.finished":
+            room = room_number(data.get("room"))
+            if room:
+                self.repairing.discard(room)
+                log.info("Repair completed in room %s; repair person available", room)
+            self.dispatch_repairs()
+        elif etype == "notice":
+            self.handle_notice(event)
+        elif etype == "booking.cancelled":
+            log.info("Booking cancelled: %s", data.get("booking_id"))
+            self.waiting.pop(str(data.get("booking_id")), None)
+            self.record(data.get("booking_id"), {"status": "cancelled"})
+            self.refresh_bookings(force=True)
+        elif etype in ("booking.created", "booking.changed"):
+            self.record(data.get("booking_id"), data)
+            self.refresh_bookings(force=True)
+            log.info("%s: %s", etype, data.get("booking_id", "booking update"))
+        else:
+            log.warning("UNHANDLED EVENT %s: %s", etype, data)
 
-            time.sleep(1)
+    def retry_unassigned_arrivals(self):
+        for key, entry in sorted(self.waiting.items(), key=self.difficulty):
+            if key not in self.waiting:
+                continue
+            waited = elapsed_hotel_minutes(entry["since"], self.last_hotel_time)
+            if waited is not None and waited > 40:
+                self.waiting.pop(key)    # the guest has left by now
+                continue
+            self.assign_arrival(entry["id"])
+        if self.reserved:
+            self.enforce_reserved()
 
+    def run(self):
+        log.info("HotelRunner V8 starting. Waiting for a running hotel day...")
+        self.refresh_rooms(force=True)
+        self.refresh_bookings(force=True)
+        if self.rooms:
+            log.info("Loaded %d rooms and %d bookings", len(self.rooms), len(self.bookings))
+
+        last_status_check = 0.0
+        last_events_check = 0.0
+        last_retry = 0.0
+        day_started = False
+
+        while True:
+            try:
+                now = time.monotonic()
+
+                # Status and event polling are kept below the API's 5 req/sec limit.
+                if now - last_status_check >= 2.0:
+                    status = self.api.get("/status")
+                    last_status_check = now
+                    if status is not None:
+                        day_started = True
+                        self.update_time(status)
+                        if status.get("finished") is True:
+                            log.info("Hotel day finished at %s", self.last_hotel_time)
+                            break
+
+                if day_started and now - last_events_check >= 1.0:
+                    result = self.api.get("/events", {"after": self.last_event_id})
+                    last_events_check = now
+                    if result:
+                        self.update_time(result)
+                        events = result.get("events") or []
+                        for event in events:
+                            try:
+                                self.process_event(event)
+                            except Exception:
+                                log.exception("Event failed, continuing: %s", event)
+                        if result.get("next") is not None:
+                            self.last_event_id = result["next"]
+                        elif events:
+                            self.last_event_id = events[-1].get("event_id", self.last_event_id)
+
+                if day_started:
+                    self.read_hold_file()
+                    self.refresh_rooms()
+                    self.refresh_bookings()
+                    self.checkout_reminders()
+                    self.dispatch_cleaning()
+                    self.dispatch_repairs()
+                    if now - last_retry >= 2.0:
+                        self.retry_unassigned_arrivals()
+                        for data in list(self.pending_replies.values()):
+                            self.handle_message(data)
+                        last_retry = now
+
+                if not day_started:
+                    # Keep the user informed: distinguish an inactive day from a
+                    # connection/authentication failure (those are logged by HotelAPI).
+                    if int(now) % 10 == 0:
+                        log.warning(
+                            "WAITING FOR HOTEL DAY: no successful /status response yet. "
+                            "If the message above says HTTP 409, start the day in the browser. "
+                            "If it reports 401/403, check the API key; if it reports a "
+                            "network error, check internet/DNS/firewall."
+                        )
+                time.sleep(POLL_SECONDS)
+            except Exception:
+                log.exception("Cycle failed; continuing")
+                time.sleep(POLL_SECONDS)
+
+        log.info(
+            "Final state: events=%d, cleaning_active=%d, cleaning_queued=%d, "
+            "repair_active=%d, repair_queued=%d, replies=%d",
+            len(self.processed_events), len(self.cleaning), len(self.clean_queue),
+            len(self.repairing), len(self.repair_queue), len(self.replied)
+        )
+
+
+def main():
+    key = os.getenv("HOTEL_API_KEY", "").strip()
+    if not key:
+        print("HOTEL_API_KEY is not set in this Command Prompt session.")
+        print("You can paste the key below; input will be hidden.")
+        key = getpass("Hotel API key: ").strip()
+
+    if not key:
+        print("ERROR: No API key supplied. Exiting.")
+        sys.exit(2)
+
+    api = HotelAPI(key)
+
+    print("=" * 66)
+    print("AZZURRO HOTEL RUNNER — CONNECTION DIAGNOSTIC BUILD")
+    print("=" * 66)
+    print("Checking the hotel API before starting the event loop...")
+
+    # A 409 on /status can mean the day has not been started yet.
+    # A 401/403 or network error is printed with its actual cause.
+    status = api.get("/status")
+    if status is not None:
+        print("API connection: HTTP request succeeded.")
+        print("Hotel status:", json.dumps(status, ensure_ascii=False))
+    else:
+        print("Preflight did not receive a successful status response.")
+        print("The exact HTTP/network reason is printed above.")
+        print("The runner will continue checking and will print the reason again periodically.")
+
+    try:
+        runner = HotelRunner(api)
+        runner.run()
     except KeyboardInterrupt:
-        print(f"\n\nStopped by user at hotel time {state.last_hotel_time}.")
-        print(f"Total events processed: {len(state.event_log)}")
-
-    print("\nHotel day runner finished.")
-    print(f"Events processed: {len(state.event_log)}")
-    print(f"Cleaners free: {state.cleaners_free}")
-    print(f"Repair person free: {state.repair_free == 1}")
+        log.warning("Stopped by user.")
+    except Exception:
+        log.exception("Unexpected fatal error.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
