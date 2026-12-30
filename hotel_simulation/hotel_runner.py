@@ -406,6 +406,7 @@ class HotelRunner:
         self.reply_tries = {}
         self.started = time.time()
         self.pending_replies = {}        # message_id: event data awaiting retry
+        self.repair_blocked = False      # True when API says repair person is busy (409)
 
     def update_time(self, payload: Optional[dict]):
         if payload and payload.get("hotel_time") is not None:
@@ -657,12 +658,16 @@ class HotelRunner:
             return
         if not self.repair_queue:
             return
+        if self.repair_blocked:
+            # Repair person is busy — do not attempt until repair.finished.
+            return
         item = self.repair_queue[0]
         room = item["room"]
         result = self.api.post("/repair", {"room": room})
         if result is None:
-            # Repair person is busy — do not retry this cycle.
-            # Will be retried after repair.finished event or next periodic pass.
+            # Repair person is busy — block retries until repair.finished.
+            self.repair_blocked = True
+            log.warning("Repair person busy; waiting for repair.finished before retrying")
             return
         self.repair_queue.popleft()
         self.repairing.add(room)
@@ -841,8 +846,11 @@ class HotelRunner:
                 return
             self.processed_events.add(event_key)
 
-        with open("hotel_events.log", "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(event) + "\n")
+        try:
+            with open("hotel_events.log", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(event) + "\n")
+        except OSError as exc:
+            log.warning("Could not write event log: %s", exc)
 
         self.update_time(event)
         etype = event.get("type", "")
@@ -869,6 +877,7 @@ class HotelRunner:
             if room:
                 self.repairing.discard(room)
                 log.info("Repair completed in room %s; repair person available", room)
+            self.repair_blocked = False
             self.dispatch_repairs()
         elif etype == "notice":
             self.handle_notice(event)
@@ -885,6 +894,7 @@ class HotelRunner:
             log.warning("UNHANDLED EVENT %s: %s", etype, data)
 
     def retry_unassigned_arrivals(self):
+        self.refresh_rooms(force=True)
         for key, entry in sorted(self.waiting.items(), key=self.difficulty):
             if key not in self.waiting:
                 continue
@@ -897,7 +907,7 @@ class HotelRunner:
             self.enforce_reserved()
 
     def run(self):
-        log.info("HotelRunner V8 starting. Waiting for a running hotel day...")
+        log.info("HotelRunner V9 starting. Waiting for a running hotel day...")
         self.refresh_rooms(force=True)
         self.refresh_bookings(force=True)
         if self.rooms:
