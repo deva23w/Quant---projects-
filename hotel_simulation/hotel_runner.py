@@ -589,7 +589,16 @@ class HotelRunner:
 
     def clean_priority(self, item: dict) -> tuple:
         room = item["room"]
+        # Highest priority: reserved rooms from the notice (must be clean by deadline)
         if room in self.reserved:
+            # Check if deadline is approaching — urgent cleaning
+            now = hotel_minutes(self.last_hotel_time)
+            end = hotel_minutes(self.reserve_deadline)
+            if now is not None and end is not None:
+                # Time until deadline in hotel minutes
+                time_left = (end - now) % (24 * 60)
+                if time_left <= 30:
+                    return (0, -time_left)  # most urgent first
             return (0, 0)
         # Serve the most urgent waiting guest this room can actually take.
         for place, (key, entry) in enumerate(sorted(self.waiting.items(), key=self.difficulty)):
@@ -615,6 +624,7 @@ class HotelRunner:
                 self.clean_queue.append({"room": room, "queued_at": self.last_hotel_time})
 
         by_room = {room_number(r.get("room")): r for r in self.rooms}
+        # Sort: reserved rooms first, then by priority
         for item in sorted(self.clean_queue, key=self.clean_priority):
             if len(self.cleaning) >= 2:
                 break
@@ -626,7 +636,8 @@ class HotelRunner:
                 if self.api.post("/clean", {"room": room}) is None:
                     continue
                 self.cleaning.add(room)
-                log.info("Cleaner dispatched to room %s (%d/2 active)", room, len(self.cleaning))
+                log.info("Cleaner dispatched to room %s (%d/2 active) [priority=%s]",
+                         room, len(self.cleaning), "reserved" if room in self.reserved else "normal")
             self.clean_queue.remove(item)
 
     def queue_repair(self, room: Any):
@@ -639,17 +650,23 @@ class HotelRunner:
         self.dispatch_repairs()
 
     def dispatch_repairs(self):
-        # Try each queued job once; a rejected one goes to the back.
-        for _ in range(len(self.repair_queue)):
-            if len(self.repairing) >= 1:
-                break
-            item = self.repair_queue.popleft()
-            room = item["room"]
-            if self.api.post("/repair", {"room": room}) is None:
-                self.repair_queue.append(item)
-                continue
-            self.repairing.add(room)
-            log.info("Repair person dispatched to room %s", room)
+        # Only attempt repair dispatch if the repair person is free.
+        # If the API rejects with 409 (repair person busy), stop retrying
+        # until a repair.finished event frees the person. Do not spam.
+        if len(self.repairing) >= 1:
+            return
+        if not self.repair_queue:
+            return
+        item = self.repair_queue[0]
+        room = item["room"]
+        result = self.api.post("/repair", {"room": room})
+        if result is None:
+            # Repair person is busy — do not retry this cycle.
+            # Will be retried after repair.finished event or next periodic pass.
+            return
+        self.repair_queue.popleft()
+        self.repairing.add(room)
+        log.info("Repair person dispatched to room %s", room)
 
     def handle_message(self, event_data: dict):
         message_id = event_data.get("message_id")
@@ -779,13 +796,27 @@ class HotelRunner:
                 booking = self.search_report(self.raw_bookings, guest) or (
                     {"booking_id": guest} if re.fullmatch(r"B\d+", guest) else None)
             if booking and booking.get("room_type"):
+                # Only move to a room that is clean, free, not being repaired,
+                # and not itself reserved.
                 new = choose_room(self.usable_rooms(), booking)
             else:
                 new = self.guess_room(99) if booking else None
-            if new and self.api.post(
-                    "/assign", {"booking_id": booking["booking_id"], "room": new}) is not None:
-                log.warning("Moved guest from room %s to %s", number, new)
-                self.refresh_rooms(force=True)
+            if new:
+                # Double-check: never move a guest into a room needing repair
+                # or a dirty room.
+                room_info = next((rr for rr in self.rooms
+                                  if room_number(rr.get("room")) == new), None)
+                if room_info and (room_info.get("occupied_by")
+                                  or room_info.get("cleaner_inside")
+                                  or room_info.get("clean") is not True
+                                  or new in self.repairing
+                                  or new in self.reserved):
+                    log.error("Cannot move guest from %s: no safe replacement room available", number)
+                    continue
+                if self.api.post(
+                        "/assign", {"booking_id": booking["booking_id"], "room": new}) is not None:
+                    log.warning("Moved guest from room %s to %s", number, new)
+                    self.refresh_rooms(force=True)
             else:
                 log.error("Room %s must be emptied and the guest could not be moved", number)
 
