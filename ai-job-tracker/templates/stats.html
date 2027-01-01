@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Stats — AI Job Tracker</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f0f2f5; color: #333; max-width: 700px; margin: 40px auto; padding: 20px; }
+        h1 { color: #1a3a5c; }
+        .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin: 20px 0; }
+        .stat-card { background: white; border-radius: 8px; padding: 20px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .stat-value { font-size: 2em; font-weight: bold; color: #4a86e8; }
+        .stat-label { font-size: 0.85em; color: #666; margin-top: 5px; }
+        .status-row { display: flex; justify-content: space-between; padding: 10px 15px; background: white; border-radius: 6px; margin: 5px 0; }
+        a { color: #4a86e8; }
+    </style>
+</head>
+<body>
+    <h1>Application Statistics</h1>
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-value">{{ total }}</div>
+            <div class="stat-label">Total Applications</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value">{{ avg_score }}%</div>
+            <div class="stat-label">Average Match Score</div>
+        </div>
+    </div>
+    <h3>By Status</h3>
+    {% for row in by_status %}
+    <div class="status-row">
+        <span><strong>{{ row.status }}</strong></span>
+        <span>{{ row.count }} applications</span>
+    </div>
+    {% endfor %}
+    <p style="margin-top: 20px;"><a href="/">← Back to Dashboard</a></p>
+</body>
+</html>

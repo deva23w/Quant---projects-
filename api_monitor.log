@@ -1,0 +1,8 @@
+2027-01-01 09:55:02,837 [INFO] ============================================================
+2027-01-01 09:55:02,837 [INFO] API MONOR — Starting
+2027-01-01 09:55:02,837 [INFO] Monitoring 2 endpoints
+2027-01-01 09:55:02,837 [INFO] ============================================================
+2027-01-01 09:55:02,838 [INFO] Monitor started: Example API (interval: 30s)
+2027-01-01 09:55:02,839 [INFO] Monitor started: JSON Placeholder (interval: 45s)
+2027-01-01 09:55:02,909 [INFO] JSON Placeholder: OK (HTTP 200, 70.23ms)
+2027-01-01 09:55:03,049 [INFO] Example API: OK (HTTP 200, 211.71ms)

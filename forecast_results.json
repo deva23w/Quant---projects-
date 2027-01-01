@@ -1,0 +1,46 @@
+{
+  "generated_at": "2027-01-01T09:55:35.438038",
+  "data_points": 60,
+  "results": [
+    {
+      "model": "Simple Moving Average",
+      "window": 5,
+      "forecast": [
+        119.74,
+        119.74,
+        119.74,
+        119.74,
+        119.74,
+        119.74,
+        119.74
+      ]
+    },
+    {
+      "model": "Exponential Smoothing (Holt)",
+      "alpha": 0.3,
+      "forecast": [
+        119.67,
+        117.92,
+        116.16,
+        114.4,
+        112.65,
+        110.89,
+        109.14
+      ]
+    },
+    {
+      "model": "Linear Regression",
+      "slope": 0.435,
+      "intercept": 101.99,
+      "forecast": [
+        128.52,
+        128.96,
+        129.39,
+        129.83,
+        130.26,
+        130.7,
+        131.13
+      ]
+    }
+  ]
+}
