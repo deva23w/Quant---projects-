@@ -1,0 +1,19 @@
+{
+  "model_type": "LinearRegression",
+  "coefficients": [
+    0.15018234325902413,
+    14.475100079802933,
+    8.152282518392845,
+    -2.0492409539992944
+  ],
+  "intercept": 51.547221909978404,
+  "feature_names": [
+    "square_footage",
+    "num_bedrooms",
+    "condition_score",
+    "distance_to_center"
+  ],
+  "r_squared": 0.9975,
+  "mse": 100.8911,
+  "trained_at": "2027-01-01T14:14:01.728158"
+}

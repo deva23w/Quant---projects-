@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Inventory Management System</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="layout">
+        <!-- Sidebar -->
+        <nav class="sidebar">
+            <div class="brand">📦 InventoryMS</div>
+            <a href="/" class="nav-link active">📊 Dashboard</a>
+            <a href="#" class="nav-link" onclick="openProductModal()">➕ Add Product</a>
+            <a href="#" class="nav-link" onclick="openMovementModal()">🔄 Stock Movement</a>
+            <a href="#" class="nav-link" onclick="openCategoryModal()">📁 Categories</a>
+            <a href="#" class="nav-link" onclick="loadAlerts()">⚠️ Alerts</a>
+        </nav>
+
+        <!-- Main Content -->
+        <main class="main">
+            <header class="topbar">
+                <h1>Dashboard</h1>
+                <span class="datetime" id="datetime"></span>
+            </header>
+
+            <!-- Stats Cards -->
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-icon">📦</div>
+                    <div class="stat-info">
+                        <div class="stat-value" id="stat-products">{{ stats.total_products }}</div>
+                        <div class="stat-label">Total Products</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">📊</div>
+                    <div class="stat-info">
+                        <div class="stat-value" id="stat-stock">{{ stats.total_stock }}</div>
+                        <div class="stat-label">Total Units in Stock</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">💰</div>
+                    <div class="stat-info">
+                        <div class="stat-value">₹{{ "{:,.0f}".format(stats.total_value) }}</div>
+                        <div class="stat-label">Inventory Value</div>
+                    </div>
+                </div>
+                <div class="stat-card stat-alert">
+                    <div class="stat-icon">⚠️</div>
+                    <div class="stat-info">
+                        <div class="stat-value" id="stat-low">{{ stats.low_stock_count }}</div>
+                        <div class="stat-label">Low Stock Items</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Low Stock Alerts -->
+            {% if low_stock %}
+            <div class="panel">
+                <h2>⚠️ Low Stock Alerts</h2>
+                <table class="data-table">
+                    <thead><tr><th>Product</th><th>SKU</th><th>Current Stock</th><th>Reorder Level</th><th>Status</th></tr></thead>
+                    <tbody>
+                        {% for item in low_stock %}
+                        <tr class="row-low">
+                            <td>{{ item.name }}</td>
+                            <td><code>{{ item.sku }}</code></td>
+                            <td><strong class="text-red">{{ item.stock }}</strong></td>
+                            <td>{{ item.reorder_level }}</td>
+                            <td><span class="badge badge-danger">Reorder Needed</span></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+
+            <!-- Recent Movements -->
+            <div class="panel">
+                <h2>🔄 Recent Stock Movements</h2>
+                <table class="data-table">
+                    <thead><tr><th>Product</th><th>Type</th><th>Quantity</th><th>Reason</th><th>Date</th></tr></thead>
+                    <tbody>
+                        {% for m in movements %}
+                        <tr>
+                            <td>{{ m.product_name }}</td>
+                            <td>
+                                <span class="badge {{ 'badge-success' if m.type == 'inbound' else 'badge-info' }}">
+                                    {{ 'Inbound' if m.type == 'inbound' else 'Outbound' }}
+                                </span>
+                            </td>
+                            <td>{{ m.quantity }}</td>
+                            <td>{{ m.reason or '—' }}</td>
+                            <td>{{ m.created_at }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="5" class="empty">No movements recorded yet.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </main>
+    </div>
+
+    <!-- Modal -->
+    <div id="modal" class="modal" style="display:none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="modal-title"></h2>
+                <button class="btn-close" onclick="closeModal()">✕</button>
+            </div>
+            <div class="modal-body" id="modal-body"></div>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

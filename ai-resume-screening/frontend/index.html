@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Resume Screening Platform</title>
+    <link rel="stylesheet" href="styles/main.css">
+</head>
+<body>
+    <div class="app">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="logo">
+                <span class="logo-icon">⚡</span>
+                <span class="logo-text">ResumeScreen</span>
+            </div>
+            <nav>
+                <a href="#dashboard" class="nav-item active" onclick="showView('dashboard')">📊 Dashboard</a>
+                <a href="#candidates" class="nav-item" onclick="showView('candidates')">👤 Candidates</a>
+                <a href="#jobs" class="nav-item" onclick="showView('jobs')">💼 Jobs</a>
+                <a href="#match" class="nav-item" onclick="showView('match')">🎯 AI Matching</a>
+            </nav>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Dashboard View -->
+            <div id="view-dashboard" class="view active">
+                <header class="topbar">
+                    <h1>Dashboard</h1>
+                    <span class="badge badge-live">Live</span>
+                </header>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-label">Total Candidates</div>
+                        <div class="stat-value" id="stat-candidates">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Open Jobs</div>
+                        <div class="stat-value" id="stat-jobs">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Matches Run</div>
+                        <div class="stat-value" id="stat-matches">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Avg Match Score</div>
+                        <div class="stat-value" id="stat-avg">0%</div>
+                    </div>
+                </div>
+                <div class="panel">
+                    <h2>Recent Matches</h2>
+                    <table class="data-table">
+                        <thead>
+                            <tr><th>Candidate</th><th>Job</th><th>Score</th><th>Recommendation</th></tr>
+                        </thead>
+                        <tbody id="recent-matches">
+                            <tr><td colspan="4" class="empty">No matches yet. Run AI matching to see results.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Candidates View -->
+            <div id="view-candidates" class="view">
+                <header class="topbar">
+                    <h1>Candidates</h1>
+                    <button class="btn btn-primary" onclick="showAddCandidate()">+ Add Candidate</button>
+                </header>
+                <div class="panel">
+                    <table class="data-table">
+                        <thead>
+                            <tr><th>Name</th><th>Email</th><th>Skills</th><th>Experience</th><th>Added</th><th></th></tr>
+                        </thead>
+                        <tbody id="candidates-list"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Jobs View -->
+            <div id="view-jobs" class="view">
+                <header class="topbar">
+                    <h1>Job Postings</h1>
+                    <button class="btn btn-primary" onclick="showAddJob()">+ Add Job</button>
+                </header>
+                <div class="panel">
+                    <table class="data-table">
+                        <thead>
+                            <tr><th>Title</th><th>Company</th><th>Location</th><th>Salary</th><th>Status</th><th></th></tr>
+                        </thead>
+                        <tbody id="jobs-list"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- AI Matching View -->
+            <div id="view-match" class="view">
+                <header class="topbar">
+                    <h1>AI Matching</h1>
+                </header>
+                <div class="match-container">
+                    <div class="panel">
+                        <h2>Select Job to Rank Candidates</h2>
+                        <select id="match-job-select" class="select" onchange="runRanking()">
+                            <option value="">— Choose a job —</option>
+                        </select>
+                    </div>
+                    <div class="panel">
+                        <h2>Ranked Results</h2>
+                        <div id="ranking-results" class="ranking-list">
+                            <p class="empty">Select a job and click "Rank All Candidates" to see AI-scored results.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Modals -->
+    <div id="modal" class="modal" style="display:none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="modal-title"></h2>
+                <button class="btn btn-close" onclick="closeModal()">✕</button>
+            </div>
+            <div class="modal-body" id="modal-body"></div>
+        </div>
+    </div>
+
+    <script src="scripts/app.js"></script>
+</body>
+</html>

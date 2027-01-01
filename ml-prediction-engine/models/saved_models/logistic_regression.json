@@ -1,0 +1,28 @@
+{
+  "model_type": "LogisticRegression",
+  "coefficients": [
+    -0.006264831602544774,
+    0.04563276508879512,
+    1.1090622148435871
+  ],
+  "intercept": 0.5688974488415243,
+  "feature_names": [
+    "age",
+    "annual_income",
+    "credit_score_history_years"
+  ],
+  "feature_means": [
+    43.666,
+    87195.808,
+    15.034
+  ],
+  "feature_stds": [
+    12.579286307259249,
+    37693.04988651271,
+    8.979802002271542
+  ],
+  "accuracy": 0.93,
+  "learning_rate": 0.01,
+  "epochs": 500,
+  "trained_at": "2027-01-01T14:14:02.053705"
+}

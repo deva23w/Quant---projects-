@@ -1,0 +1,21 @@
+{
+  "trained_at": "2027-01-01T14:14:02.056279",
+  "regression": {
+    "r_squared": 0.9975,
+    "mse": 100.8911,
+    "features": [
+      "square_footage",
+      "num_bedrooms",
+      "condition_score",
+      "distance_to_center"
+    ]
+  },
+  "classification": {
+    "accuracy": 0.93,
+    "features": [
+      "age",
+      "annual_income",
+      "credit_score_history_years"
+    ]
+  }
+}
