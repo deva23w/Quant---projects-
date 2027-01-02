@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI OS Platform</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="app-layout">
+        <!-- Sidebar -->
+        <nav class="sidebar">
+            <div class="sidebar-header">
+                <div class="logo">🤖 AI OS</div>
+                <div class="version">v1.0.0</div>
+            </div>
+            <div class="sidebar-section">
+                <button class="nav-item active" onclick="switchView('chat')">💬 Chat</button>
+                <button class="nav-item" onclick="switchView('agents')">🧠 Agents</button>
+                <button class="nav-item" onclick="switchView('tools')">🛠 Tools</button>
+                <button class="nav-item" onclick="switchView('memory')">💾 Memory</button>
+                <button class="nav-item" onclick="switchView('tasks')">📋 Tasks</button>
+            </div>
+            <div class="sidebar-section">
+                <div class="sidebar-label">Agent Mode</div>
+                <select id="agent-mode-select" class="mode-select" onchange="updateMode()">
+                    <option value="executive">Executive (Coordinated)</option>
+                    <option value="direct">Direct (Single Agent)</option>
+                    <option value="autonomous">Autonomous (Full Pipeline)</option>
+                </select>
+            </div>
+            <div class="sidebar-footer">
+                <button class="nav-item" onclick="toggleTheme()">🌓 Theme</button>
+            </div>
+        </nav>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Chat View -->
+            <div id="view-chat" class="view active">
+                <div class="chat-container">
+                    <div class="chat-header">
+                        <h2>AI OS Platform</h2>
+                        <div class="chat-stats" id="chat-stats">10 agents · 9 tools · 3 modes</div>
+                    </div>
+                    <div class="messages-area" id="messages">
+                        <div class="message bot-message">
+                            <div class="msg-avatar">🤖</div>
+                            <div class="msg-bubble">
+                                Welcome to <strong>AI OS Platform</strong> — a modular, multi-agent AI system. I have 10 specialized agents, 9 integrated tools, and three execution modes. Try asking me to research a topic, plan a project, analyze data, or generate creative content.
+                            </div>
+                        </div>
+                    </div>
+                    <div class="quick-actions">
+                        <button onclick="quickAsk('What is machine learning?')">What is ML?</button>
+                        <button onclick="quickAsk('Calculate 25 * 18 + 7')">Calculate</button>
+                        <button onclick="quickAsk('Plan a full-stack web app')">Plan a Project</button>
+                        <button onclick="quickAsk('Analyze statistics for: Python is a versatile programming language')">Analyze Data</button>
+                        <button onclick="quickAsk('Generate ideas for a startup')">Creative Ideas</button>
+                    </div>
+                    <div class="input-area">
+                        <textarea id="message-input" placeholder="Type your message... (Enter to send, Shift+Enter for newline)" onkeydown="handleKey(event)"></textarea>
+                        <button onclick="sendMessage()" class="send-btn" id="send-btn">Send</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Agents View -->
+            <div id="view-agents" class="view">
+                <div class="panel-container">
+                    <h2>🧠 Agent Workspace</h2>
+                    <p class="subtitle">All 10 specialized agents with their capabilities</p>
+                    <div class="agents-grid" id="agents-grid"></div>
+                </div>
+            </div>
+
+            <!-- Tools View -->
+            <div id="view-tools" class="view">
+                <div class="panel-container">
+                    <h2>🛠 Tool Registry</h2>
+                    <p class="subtitle">All available tools with permission controls</p>
+                    <div class="tools-grid" id="tools-grid"></div>
+                    <div class="tool-test-section">
+                        <h3>Test a Tool</h3>
+                        <select id="tool-select" class="mode-select" onchange="updateToolInput()"></select>
+                        <input type="text" id="tool-input" placeholder="Tool input..." class="tool-input">
+                        <button onclick="executeTool()" class="send-btn">Execute</button>
+                        <pre id="tool-result" class="tool-result"></pre>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Memory View -->
+            <div id="view-memory" class="view">
+                <div class="panel-container">
+                    <h2>💾 Memory System</h2>
+                    <div class="memory-sections">
+                        <div class="memory-section">
+                            <h3>Semantic Memory</h3>
+                            <div class="memory-controls">
+                                <input type="text" id="memory-input" placeholder="Store knowledge..." class="tool-input">
+                                <button onclick="storeMemory()" class="send-btn">Store</button>
+                                <input type="text" id="memory-search" placeholder="Search memory..." class="tool-input" onkeydown="if(event.key==='Enter')searchMemory()">
+                                <button onclick="searchMemory()" class="send-btn">Search</button>
+                            </div>
+                            <div id="memory-results" class="memory-results"></div>
+                        </div>
+                        <div class="memory-section">
+                            <h3>Memory Stats</h3>
+                            <div id="memory-stats" class="stats-grid"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tasks View -->
+            <div id="view-tasks" class="view">
+                <div class="panel-container">
+                    <h2>📋 Task History</h2>
+                    <p class="subtitle">All executed tasks and agent results</p>
+                    <div id="tasks-list" class="tasks-list"></div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
