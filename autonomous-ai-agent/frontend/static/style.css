@@ -1,0 +1,72 @@
+/* Autonomous AI Agent — Control Panel Styles */
+*{margin:0;padding:0;box-sizing:border-box}
+
+:root{
+    --primary:#4a86e8;--bg:#f0f2f5;--surface:#fff;--text:#1a2a3a;
+    --text-light:#66788a;--border:#e2e6eb;--radius:8px;
+    --shadow:0 1px 3px rgba(0,0,0,.08);--green:#16a766;--orange:#f5a623;
+}
+
+body{font-family:'Segoe UI',sans-serif;background:var(--bg);color:var(--text);font-size:14px}
+
+.agent-container{max-width:1200px;margin:0 auto;padding:20px}
+
+/* Header */
+.agent-header{display:flex;align-items:center;gap:12px;padding:20px 24px;background:linear-gradient(135deg,#1a2a3a,#2a3a4a);color:#fff;border-radius:var(--radius);margin-bottom:20px}
+.agent-icon{font-size:36px}
+.agent-header h1{font-size:20px}
+.agent-status{font-size:13px;color:rgba(255,255,255,.7);display:flex;align-items:center;gap:6px}
+.status-dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* Grid */
+.agent-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+
+/* Panels */
+.panel{background:var(--surface);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow);margin-bottom:20px}
+.panel h2{font-size:15px;margin-bottom:14px;color:var(--text)}
+
+/* Task Input */
+.task-input-area{display:flex;flex-direction:column;gap:12px}
+.task-input-area textarea{width:100%;padding:12px;border:1px solid var(--border);border-radius:var(--radius);font-size:13px;font-family:inherit;resize:vertical;outline:none;transition:.2s;line-height:1.6}
+.task-input-area textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(74,134,232,.1)}
+.btn-primary{padding:12px 24px;background:var(--primary);color:#fff;border:none;border-radius:var(--radius);cursor:pointer;font-size:14px;font-weight:600;transition:.2s}
+.btn-primary:hover{background:#3a76d8;transform:translateY(-1px)}
+.btn-primary:disabled{opacity:.5;cursor:default;transform:none}
+
+/* Tools */
+.tools-list{display:flex;flex-direction:column;gap:8px}
+.tool-item{padding:10px 14px;background:#f8f9fa;border-radius:6px;border:1px solid var(--border);font-size:13px}
+.tool-item strong{color:var(--primary)}
+.tool-item span{display:block;color:var(--text-light);font-size:12px;margin-top:3px}
+
+/* Stats */
+.stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stat-mini{background:#f8f9fa;border-radius:6px;padding:14px;text-align:center}
+.stat-label{font-size:11px;text-transform:uppercase;color:var(--text-light);letter-spacing:.5px}
+.stat-value{font-size:22px;font-weight:700;margin-top:6px;color:var(--primary)}
+
+/* Task History */
+.task-history{max-height:200px;overflow-y:auto}
+.task-item{padding:10px 14px;background:#f8f9fa;border-radius:6px;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;transition:.2s}
+.task-item:hover{border-color:var(--primary);background:#f0f4ff}
+.task-item-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.task-item-id{font-size:11px;font-weight:700;color:var(--primary)}
+.task-item-status{font-size:11px;padding:2px 8px;border-radius:10px;font-weight:600}
+.status-completed{background:#e8f5e9;color:var(--green)}
+.status-running{background:#fff3e0;color:var(--orange)}
+.task-item-goal{font-size:13px;color:var(--text)}
+
+/* Execution Output */
+.execution-output{max-height:400px;overflow-y:auto;font-family:'Consolas','Monaco',monospace;font-size:12.5px}
+.exec-step{padding:12px;border-radius:6px;margin-bottom:8px;border-left:3px solid}
+.exec-step.step-plan{background:#f0f4ff;border-color:var(--primary)}
+.exec-step.step-result{background:#f8f9fa;border-color:var(--green)}
+.exec-step-header{font-weight:700;margin-bottom:4px}
+.exec-step-content{color:var(--text-light);white-space:pre-wrap;word-break:break-word}
+.empty{color:var(--text-light);text-align:center;padding:30px;font-size:13px}
+.loading{color:var(--text-light)}
+
+@media(max-width:900px){
+    .agent-grid{grid-template-columns:1fr}
+}

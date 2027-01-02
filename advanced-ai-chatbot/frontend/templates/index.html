@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Chatbot</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="chat-container">
+        <!-- Header -->
+        <div class="chat-header">
+            <div class="bot-avatar">🤖</div>
+            <div>
+                <h1>AI Assistant</h1>
+                <p class="bot-status"><span class="status-dot"></span> Online · Context-aware</p>
+            </div>
+        </div>
+
+        <!-- Messages Area -->
+        <div class="messages-area" id="messages">
+            <div class="message bot-message">
+                <div class="message-avatar">🤖</div>
+                <div class="message-bubble">
+                    Hi! I'm your AI assistant. I can discuss Python, AI/ML, web development, Git, databases, and career topics. What would you like to know?
+                </div>
+            </div>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="quick-actions">
+            <button onclick="sendQuick('What is Python?')">What is Python?</button>
+            <button onclick="sendQuick('What is machine learning?')">What is ML?</button>
+            <button onclick="sendQuick('What is REST API?')">REST API</button>
+            <button onclick="sendQuick('Full stack developer skills')">Career</button>
+        </div>
+
+        <!-- Input Area -->
+        <div class="input-area">
+            <input type="text" id="message-input" placeholder="Type your message..." onkeypress="handleKey(event)">
+            <button onclick="sendMessage()" class="send-btn">Send</button>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Autonomous AI Agent</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="agent-container">
+        <!-- Header -->
+        <div class="agent-header">
+            <div class="agent-icon">🤖</div>
+            <div>
+                <h1>Autonomous AI Agent</h1>
+                <p class="agent-status"><span class="status-dot"></span> <span id="status-text">Online</span> · <span id="tool-count">0</span> tools ready</p>
+            </div>
+        </div>
+
+        <!-- Main Grid -->
+        <div class="agent-grid">
+            <!-- Left: Task Input & Tools -->
+            <div class="agent-left">
+                <!-- Task Input -->
+                <div class="panel">
+                    <h2>🎯 Task Execution</h2>
+                    <div class="task-input-area">
+                        <textarea id="task-goal" placeholder="Describe a task for the agent to complete...
+Examples:
+• Calculate 25 * 18 + 7
+• Count the words in: The quick brown fox jumps over the lazy dog
+• Sort: 42, 17, 88, 3, 56, 21
+• Analyze statistics for: Machine learning is a subset of artificial intelligence that enables systems to learn from data
+• Summarize: Built a production-grade Flask application with SQLite database and REST API endpoints for full CRUD operations on candidates and jobs." rows="5"></textarea>
+                        <button onclick="executeTask()" class="btn-primary" id="execute-btn">Run Agent</button>
+                    </div>
+                </div>
+
+                <!-- Available Tools -->
+                <div class="panel">
+                    <h2>🛠 Available Tools</h2>
+                    <div id="tools-list" class="tools-list">
+                        <p class="loading">Loading tools...</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right: Execution Panel -->
+            <div class="agent-right">
+                <!-- Agent Status -->
+                <div class="panel">
+                    <h2>📊 Agent Status</h2>
+                    <div class="stats-grid">
+                        <div class="stat-mini">
+                            <div class="stat-label">Total Tasks</div>
+                            <div class="stat-value" id="stat-total">0</div>
+                        </div>
+                        <div class="stat-mini">
+                            <div class="stat-label">Completed</div>
+                            <div class="stat-value" id="stat-completed" style="color:#16a766">0</div>
+                        </div>
+                        <div class="stat-mini">
+                            <div class="stat-label">Tools</div>
+                            <div class="stat-value" id="stat-tools">0</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Task History -->
+                <div class="panel">
+                    <h2>📋 Task History</h2>
+                    <div id="task-history" class="task-history">
+                        <p class="empty">No tasks executed yet. Run a task above.</p>
+                    </div>
+                </div>
+
+                <!-- Execution Output -->
+                <div class="panel">
+                    <h2>📜 Execution Output</h2>
+                    <div id="execution-output" class="execution-output">
+                        <p class="empty">Execute a task to see the agent's plan and step-by-step execution.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
