@@ -39,7 +39,7 @@ class MemoryAgent(BaseAgent):
 
             # Build memory context response
             if semantic_results:
-                memory_text = "\n\n".join(semantic_results)
+                memory_text = "\n\n".join(m["content"] for m in semantic_results if isinstance(m, dict))
                 result.response = f"**Memory Retrieval Results for:** {goal}\n\n{memory_text}"
             else:
                 result.response = self.llm_router.generate(

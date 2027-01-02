@@ -94,18 +94,23 @@ class ExecutiveAgent(BaseAgent):
                 from app.orchestration.orchestrator import Orchestrator
                 orchestrator = Orchestrator()
 
+                plan_text = "N/A"
+                research_text = "N/A"
+
                 # Step 1: Plan
                 planner = orchestrator.get_agent("planning")
                 if planner:
                     plan_result = planner.execute(goal, context)
-                    delegations.append(AgentDelegation("planning", goal, "completed", plan_result.response))
+                    plan_text = plan_result.response
+                    delegations.append(AgentDelegation("planning", goal, "completed", plan_text))
                     result.steps.append({"action": "planning", "status": "completed"})
 
                 # Step 2: Research
                 researcher = orchestrator.get_agent("research")
                 if researcher:
                     research_result = researcher.execute(goal, context)
-                    delegations.append(AgentDelegation("research", goal, "completed", research_result.response))
+                    research_text = research_result.response
+                    delegations.append(AgentDelegation("research", goal, "completed", research_text))
                     result.steps.append({"action": "research", "status": research_result.status})
 
                 # Step 3: Synthesize
@@ -114,8 +119,8 @@ class ExecutiveAgent(BaseAgent):
                         f"You are the executive agent. Synthesize the following agent outputs "
                         f"into a comprehensive, consolidated response to the user's goal.\n\n"
                         f"Goal: {goal}\n\n"
-                        f"Plan: {plan_result.response if 'plan_result' in dir() else 'N/A'}\n\n"
-                        f"Research: {research_result.response if 'research_result' in dir() else 'N/A'}"
+                        f"Plan: {plan_text}\n\n"
+                        f"Research: {research_text}"
                     ),
                     system_prompt=self.prompt_manager.select_system_prompt("executive")
                 )

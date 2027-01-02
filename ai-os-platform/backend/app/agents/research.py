@@ -36,7 +36,8 @@ class ResearchAgent(BaseAgent):
                 memory_context = self.semantic_memory.search(goal, top_k=3)
                 prompt = f"Research the following topic and provide a comprehensive, synthesized answer:\n\nTopic: {goal}"
                 if memory_context:
-                    prompt += f"\n\nRelevant knowledge: {' '.join(memory_context)}"
+                    memory_text = " ".join(m["content"] for m in memory_context if isinstance(m, dict))
+                    prompt += f"\n\nRelevant knowledge: {memory_text}"
 
                 response = self.llm_router.generate(
                     prompt=prompt,
@@ -47,7 +48,7 @@ class ResearchAgent(BaseAgent):
                 # Fall back to knowledge base research
                 memory_results = self.semantic_memory.search(goal, top_k=5)
                 if memory_results:
-                    knowledge = "\n\n".join(memory_results)
+                    knowledge = "\n\n".join(m["content"] for m in memory_results if isinstance(m, dict))
                     result.response = f"Based on available knowledge:\n\n{knowledge}"
                     result.steps.append({"action": "knowledge_retrieval", "status": "completed", "results": len(memory_results)})
                 else:

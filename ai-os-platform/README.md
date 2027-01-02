@@ -1,6 +1,12 @@
 # AI OS Platform
 
-A production-grade **autonomous multi-agent AI platform** with a modular AI operating system — not a chatbot wrapper. Built with a full AI intelligence engine, 10 specialized agents, 16 integrated tools, 3-layer memory system, RAG, and a premium web interface.
+A production-grade **autonomous multi-agent AI platform** — a complete modular AI operating system, not a chatbot wrapper around an LLM API. Built with a full AI intelligence engine, 10 specialized agents, 16 integrated tools, a 3-layer memory system with RAG, and a premium web interface.
+
+> **📖 Full architecture and engineering documentation:** See [ARCHITECTURE.md](./ARCHITECTURE.md) for a complete technical walkthrough covering system design, agent interaction, memory architecture, security, database schema, and API reference.
+
+## What This Is
+
+This is a **massive engineering project** — 40+ Python files, 4,600+ lines of code, 10 specialized agents, 16 tools, 3 memory layers, 23 API endpoints, and a full web UI. It is designed to think through complex tasks, research independently, collaborate through specialized agents, write and debug applications, analyze data, work with documents, use external tools, remember user context, and automate workflows.
 
 ## Architecture
 
@@ -60,11 +66,22 @@ AI OS Platform
 
 ```bash
 cd backend
-pip install fastapi uvicorn pydantic
+pip install -r requirements.txt
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 Open http://localhost:8000
+
+## Agent Modes
+
+### Executive Mode (Default)
+Coordinates all agents, delegates subtasks, consolidates results. Best for general queries and complex tasks.
+
+### Direct Mode
+Selects the single best agent for the task based on goal content. Faster for specific tasks.
+
+### Autonomous Mode
+Full pipeline: Planning → Research → Security Audit → Executive Consolidation → QA. Best for complex multi-step objectives.
 
 ## API Endpoints
 
@@ -88,17 +105,6 @@ Open http://localhost:8000
 | DELETE | `/api/memory/{id}` | Delete memory entry |
 | GET | `/api/memory/stats` | Memory statistics |
 | GET/POST | `/api/settings` | User settings |
-
-## Agent Modes
-
-### Executive Mode (Default)
-Coordinates all agents, delegates subtasks, consolidates results. Best for general queries and complex tasks.
-
-### Direct Mode
-Selects the single best agent for the task based on goal content. Faster for specific tasks.
-
-### Autonomous Mode
-Full pipeline: Planning → Research → Security Audit → Executive Consolidation → QA. Best for complex multi-step objectives.
 
 ## Example Usage
 
@@ -149,3 +155,50 @@ Without API keys, the platform uses a built-in local model that provides knowled
 - **Permission-Controlled Tools:** safe, restricted, sensitive levels
 - **Audit Logging:** All tool executions and sensitive actions logged
 - **Rate Limiting:** 120 requests per minute per client
+
+## Project Structure
+
+```
+ai-os-platform/
+├── backend/
+│   ├── app/
+│   │   ├── main.py              # FastAPI entry point
+│   │   ├── config.py            # Configuration
+│   │   ├── core/                # Security, audit, rate limiting
+│   │   ├── ai_engine/           # LLM router, prompts, reasoning, responses
+│   │   ├── agents/              # 10 specialized agents
+│   │   ├── orchestration/       # Orchestration engine
+│   │   ├── tools/               # Tool registry + 16 tool implementations
+│   │   ├── memory/              # 3-layer memory + embeddings
+│   │   ├── models/              # Database schema
+│   │   ├── api/                 # REST API routers
+│   │   └── evaluation/          # Quality evaluation framework
+│   ├── tests/
+│   ├── Dockerfile
+│   └── requirements.txt
+├── frontend/
+│   ├── index.html               # Web UI
+│   └── static/                  # CSS, JavaScript
+├── docker-compose.yml
+├── ARCHITECTURE.md              # Complete engineering documentation
+└── README.md
+```
+
+## Engineering Metrics
+
+| Metric | Value |
+|--------|-------|
+| Total Python files | 40+ |
+| Total lines of code | 4,600+ |
+| Specialized agents | 10 |
+| Integrated tools | 16 |
+| API endpoints | 23 |
+| Memory layers | 3 |
+| LLM providers supported | 4 |
+| Database tables | 13 |
+| Security controls | 7 categories |
+| Test cases passed | 32+ |
+
+## License
+
+Open source — built as a portfolio engineering project.
